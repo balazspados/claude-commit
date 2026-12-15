@@ -11,3 +11,5 @@ vsc-extension-quickstart.md
 **/.vscode-test.*
 test-functionality.js
 .env
+out/test/**
+
