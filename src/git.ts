@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
-import { Changes, ChangeSource, MAX_LISTED_FILES } from './prompt';
+import { Changes, ChangeSource, MAX_DIFF_CHARS, MAX_LISTED_FILES } from './prompt';
 
 const execFileAsync = promisify(execFile);
 const GIT_MAX_BUFFER = 50 * 1024 * 1024;
@@ -35,12 +35,24 @@ export const EXCLUDED_FROM_DIFF = [
 const DIFF_PATHSPEC = ['--', '.', ...EXCLUDED_FROM_DIFF.map(p => `:(exclude,glob)${p}`)];
 
 /**
+ * Global options for every git call:
+ * - `--no-optional-locks`: don't take .git/index.lock to refresh the index, so a `git commit` the user
+ *   runs at the same moment can't fail with "index.lock exists" (VS Code's Git extension does the same).
+ * - `core.quotePath=false`: non-ASCII file names as-is instead of "\303\274" escapes.
+ */
+const GLOBAL_FLAGS = ['--no-optional-locks', '-c', 'core.quotePath=false'];
+
+/**
  * Neutralise user gitconfig that changes diff output: `color.diff=always` would put ANSI codes in the
  * prompt, and `diff.external` makes `git diff` run another tool (or fail).
  */
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff'];
-/** Caps the --stat summary for huge change sets; git prints "..." and still ends with the totals line. */
-const STAT_FLAGS = [...DIFF_FLAGS, '--stat', `--stat-count=${MAX_LISTED_FILES}`];
+
+/**
+ * `--stat=1000`: without a terminal git fits the summary into 80 columns and shortens long paths to
+ * ".../name.ts". `--stat-count` caps huge change sets; git prints "..." and keeps the totals line.
+ */
+const STAT_FLAGS = [...DIFF_FLAGS, '--stat=1000', `--stat-count=${MAX_LISTED_FILES}`];
 
 /** The parts of the built-in Git extension's API (vscode.git, API v1) that this extension uses. */
 export interface Repository {
@@ -49,6 +61,8 @@ export interface Repository {
 }
 
 export interface GitAPI {
+    /** The git executable VS Code's Git extension uses (honours the `git.path` setting). */
+    readonly git: { readonly path: string };
     readonly repositories: Repository[];
 }
 
@@ -65,15 +79,57 @@ export async function getGitAPI(): Promise<GitAPI | undefined> {
     return exports?.getAPI(1);
 }
 
-async function git(args: string[], cwd: string): Promise<string> {
-    const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: GIT_MAX_BUFFER });
-    return stdout;
+class Git {
+    constructor(private readonly gitPath: string, private readonly cwd: string) {}
+
+    async run(args: string[]): Promise<string> {
+        const { stdout } = await execFileAsync(this.gitPath, [...GLOBAL_FLAGS, ...args], { cwd: this.cwd, maxBuffer: GIT_MAX_BUFFER });
+        return stdout;
+    }
+
+    /**
+     * Reads at most `maxChars + 1` characters and then stops git, so a huge diff costs no more than
+     * the part that is used (the extra character tells truncateDiff that there was more).
+     */
+    runCapped(args: string[], maxChars: number): Promise<string> {
+        return new Promise((resolve, reject) => {
+            const child = spawn(this.gitPath, [...GLOBAL_FLAGS, ...args], { cwd: this.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+            let stdout = '';
+            let stderr = '';
+            let stopped = false;
+
+            child.stdout.setEncoding('utf8');
+            child.stderr.setEncoding('utf8');
+            child.stdout.on('data', (chunk: string) => {
+                if (stopped) {
+                    return;
+                }
+                stdout += chunk;
+                if (stdout.length > maxChars) {
+                    stopped = true;
+                    stdout = stdout.slice(0, maxChars + 1);
+                    child.kill();
+                }
+            });
+            child.stderr.on('data', (chunk: string) => {
+                stderr += chunk;
+            });
+            child.on('error', reject);
+            child.on('close', (code) => {
+                if (stopped || code === 0) {
+                    resolve(stdout);
+                } else {
+                    reject(new Error(`git ${args[0]} failed with code ${code}: ${stderr.trim()}`));
+                }
+            });
+        });
+    }
 }
 
-async function recentSubjects(cwd: string): Promise<string[]> {
+async function recentSubjects(git: Git): Promise<string[]> {
     try {
         // --no-show-signature: with log.showSignature set, GPG output would be mixed into the subjects.
-        const output = await git(['log', `-n${RECENT_SUBJECTS}`, '--no-merges', '--no-show-signature', '--no-color', '--format=%s'], cwd);
+        const output = await git.run(['log', `-n${RECENT_SUBJECTS}`, '--no-merges', '--no-show-signature', '--no-color', '--format=%s']);
         return output.split('\n').map(s => s.trim()).filter(Boolean);
     } catch {
         return []; // e.g. a repository with no commits yet
@@ -84,23 +140,24 @@ async function recentSubjects(cwd: string): Promise<string[]> {
  * Collects the changes to describe. With 'auto', staged changes win if there are any;
  * otherwise the unstaged diff plus untracked file names are used.
  */
-export async function collectChanges(cwd: string, source: ChangeSource = 'auto'): Promise<Changes> {
-    const subjects = recentSubjects(cwd);
+export async function collectChanges(cwd: string, source: ChangeSource = 'auto', gitPath = 'git'): Promise<Changes> {
+    const git = new Git(gitPath, cwd);
+    const subjects = recentSubjects(git);
 
     if (source !== 'unstaged') {
-        const stat = await git(['diff', '--cached', ...STAT_FLAGS], cwd);
+        const stat = await git.run(['diff', '--cached', ...STAT_FLAGS]);
         if (stat.trim() || source === 'staged') {
-            const diff = await git(['diff', '--cached', ...DIFF_FLAGS, ...DIFF_PATHSPEC], cwd);
+            const diff = await git.runCapped(['diff', '--cached', ...DIFF_FLAGS, ...DIFF_PATHSPEC], MAX_DIFF_CHARS);
             return { source: 'staged', stat, diff, untracked: [], recentSubjects: await subjects };
         }
     }
 
     const [stat, diff, untrackedOutput] = await Promise.all([
-        git(['diff', ...STAT_FLAGS], cwd),
-        git(['diff', ...DIFF_FLAGS, ...DIFF_PATHSPEC], cwd),
+        git.run(['diff', ...STAT_FLAGS]),
+        git.runCapped(['diff', ...DIFF_FLAGS, ...DIFF_PATHSPEC], MAX_DIFF_CHARS),
         // --directory: an unignored folder (e.g. node_modules/) is one entry, not thousands.
         // -z: NUL-separated and unquoted, so non-ASCII names come through as-is.
-        git(['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '-z'], cwd),
+        git.run(['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '-z']),
     ]);
     const untracked = untrackedOutput.split('\0').filter(Boolean);
     return { source: 'unstaged', stat, diff, untracked, recentSubjects: await subjects };

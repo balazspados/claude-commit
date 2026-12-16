@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { changeSourceForArg, collectChanges, findRepositoryForArg, Repository } from '../git';
-import { MAX_LISTED_FILES } from '../prompt';
+import { buildUserPrompt, MAX_DIFF_CHARS, MAX_LISTED_FILES } from '../prompt';
 
 const repo = (fsPath: string): Repository => ({ rootUri: vscode.Uri.file(fsPath), inputBox: { value: '' } });
 
@@ -142,6 +142,35 @@ suite('collectChanges (real git repository)', () => {
         const lines = changes.stat.trimEnd().split('\n');
         assert.ok(lines.length <= MAX_LISTED_FILES + 2, `stat has ${lines.length} lines`);
         assert.ok(/\d+ files changed/.test(lines[lines.length - 1]), 'totals line kept');
+    });
+
+    test('stat keeps long paths and non-ASCII names intact', async () => {
+        const deep = path.join('src', 'components', 'very', 'deeply', 'nested', 'folder', 'structure');
+        mkdirSync(path.join(dir, deep), { recursive: true });
+        write(path.join(deep, 'SomeLongComponentName.tsx'), 'x\n');
+        write('ünïcode.ts', 'x\n');
+        run('add', '.');
+
+        const changes = await collectChanges(dir, 'staged');
+        assert.ok(changes.stat.includes('src/components/very/deeply/nested/folder/structure/SomeLongComponentName.tsx'), changes.stat);
+        assert.ok(changes.stat.includes('ünïcode.ts'), changes.stat);
+    });
+
+    test('stops reading a huge diff just past the limit', async () => {
+        write('big.txt', `${'x'.repeat(100)}\n`.repeat(5_000)); // ~500k characters
+        run('add', '.');
+
+        const changes = await collectChanges(dir, 'staged');
+        assert.strictEqual(changes.diff.length, MAX_DIFF_CHARS + 1);
+        assert.ok(buildUserPrompt(changes).includes(`[Diff truncated after`));
+    });
+
+    test('uses the given git executable', async () => {
+        write('app.ts', 'two\n');
+        run('add', '.');
+        const gitPath = execFileSync('/bin/sh', ['-c', 'command -v git']).toString().trim();
+        assert.ok((await collectChanges(dir, 'staged', gitPath)).diff.includes('+two'));
+        await assert.rejects(collectChanges(dir, 'staged', path.join(dir, 'no-such-git')));
     });
 
     test('staged with nothing staged returns empty changes', async () => {

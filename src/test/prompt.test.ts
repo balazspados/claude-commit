@@ -43,7 +43,8 @@ suite('prompt', () => {
         const diff = Array.from({ length: 100 }, (_, i) => `+line ${i}`).join('\n');
         const result = truncateDiff(diff, 50);
         assert.ok(result.startsWith('+line 0\n'));
-        assert.ok(/\+line \d+\n\n\[Diff truncated: showing \d+ of \d+ characters/.test(result));
+        assert.ok(/\+line \d+\n\n\[Diff truncated after \d+ characters\. See the summary above/.test(result));
+        assert.ok(!result.includes('every changed file'), 'must not claim the capped summary is complete');
         assert.strictEqual(truncateDiff('short', 50), 'short');
     });
 });

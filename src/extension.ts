@@ -57,7 +57,7 @@ async function createCommitMessage(claude: ClaudeCli, arg: unknown): Promise<voi
             location: vscode.ProgressLocation.Notification,
             title: 'Generating commit message with Claude CLI...',
             cancellable: true,
-        }, (_progress, token) => generateMessage(claude, repo.rootUri.fsPath, changeSourceForArg(arg), token));
+        }, (_progress, token) => generateMessage(claude, gitApi.git.path, repo.rootUri.fsPath, changeSourceForArg(arg), token));
 
         if (await confirmReplace(repo, message)) {
             repo.inputBox.value = message;
@@ -75,12 +75,12 @@ async function createCommitMessage(claude: ClaudeCli, arg: unknown): Promise<voi
     }
 }
 
-async function generateMessage(claude: ClaudeCli, repoPath: string, source: ChangeSource, token: vscode.CancellationToken): Promise<string> {
+async function generateMessage(claude: ClaudeCli, gitPath: string, repoPath: string, source: ChangeSource, token: vscode.CancellationToken): Promise<string> {
     const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
     const claudePath = await claude.resolvePath(config.get<string>('claudePath'));
     const model = normalizeModel(config.get('model'));
 
-    const changes = await collectChanges(repoPath, source);
+    const changes = await collectChanges(repoPath, source, gitPath || 'git');
     if (!hasChanges(changes)) {
         throw new Error(source === 'auto' ? 'No changes found (staged, unstaged or untracked)' : `No ${source} changes found`);
     }
