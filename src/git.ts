@@ -136,6 +136,14 @@ async function recentSubjects(git: Git): Promise<string[]> {
     }
 }
 
+async function currentBranch(git: Git): Promise<string> {
+    try {
+        return (await git.run(['branch', '--show-current'])).trim(); // '' when HEAD is detached
+    } catch {
+        return '';
+    }
+}
+
 /**
  * Collects the changes to describe. With 'auto', staged changes win if there are any;
  * otherwise the unstaged diff plus untracked file names are used.
@@ -143,12 +151,13 @@ async function recentSubjects(git: Git): Promise<string[]> {
 export async function collectChanges(cwd: string, source: ChangeSource = 'auto', gitPath = 'git'): Promise<Changes> {
     const git = new Git(gitPath, cwd);
     const subjects = recentSubjects(git);
+    const branch = currentBranch(git);
 
     if (source !== 'unstaged') {
         const stat = await git.run(['diff', '--cached', ...STAT_FLAGS]);
         if (stat.trim() || source === 'staged') {
             const diff = await git.runCapped(['diff', '--cached', ...DIFF_FLAGS, ...DIFF_PATHSPEC], MAX_DIFF_CHARS);
-            return { source: 'staged', stat, diff, untracked: [], recentSubjects: await subjects };
+            return { source: 'staged', stat, diff, untracked: [], recentSubjects: await subjects, branch: await branch };
         }
     }
 
@@ -160,7 +169,7 @@ export async function collectChanges(cwd: string, source: ChangeSource = 'auto',
         git.run(['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '-z']),
     ]);
     const untracked = untrackedOutput.split('\0').filter(Boolean);
-    return { source: 'unstaged', stat, diff, untracked, recentSubjects: await subjects };
+    return { source: 'unstaged', stat, diff, untracked, recentSubjects: await subjects, branch: await branch };
 }
 
 /**

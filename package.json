@@ -2,7 +2,7 @@
   "name": "claude-commit",
   "displayName": "Claude Commit (Padi)",
   "description": "Generate smart commit messages with Claude CLI",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "publisher": "balazspados",
   "author": {
     "name": "JLB"
@@ -76,13 +76,21 @@
         "claude-commit.model": {
           "type": "string",
           "default": "sonnet",
-          "scope": "application",
+          "scope": "resource",
           "examples": [
             "sonnet",
             "haiku",
             "opus"
           ],
-          "markdownDescription": "Model used to write commit messages, passed to `claude --model`. Use an alias (`sonnet`, `haiku`, `opus`) or a full model ID. `haiku` is fastest and cheapest. Only user settings apply, so a repository can't change it."
+          "markdownDescription": "Model used to write commit messages, passed to `claude --model`. Use an alias (`sonnet`, `haiku`, `opus`) or a full model ID. `haiku` is fastest and cheapest.\n\nSet it in User settings for all repositories, or in a workspace's `.vscode/settings.json`; a workspace value replaces the user value. The Claude Commit log shows which model was used and where it was set."
+        },
+        "claude-commit.extraInstructions": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "editPresentation": "multilineText",
+          "maxLength": 4000,
+          "markdownDescription": "Extra instructions for writing commit messages, added after the built-in ones. Examples: `Write commit messages in German.` · `Start the subject with the Jira ticket from the branch name, e.g. ABC-123: …` · `Subject line only, no body.`\n\nThey can change style and format, but not the built-in safety rules.\n\nSet them in User settings for all repositories, or in a workspace's `.vscode/settings.json` to share conventions with a team; a workspace value replaces the user value. The Claude Commit log shows which one was used."
         }
       }
     }

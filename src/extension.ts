@@ -3,7 +3,7 @@ import { CancelledError, ClaudeCli, normalizeModel } from './claude';
 import { changeSourceForArg, collectChanges, findRepositoryForArg, getGitAPI, GitAPI, Repository } from './git';
 import { log } from './log';
 import { parseResponse } from './parse';
-import { buildUserPrompt, ChangeSource, hasChanges, SYSTEM_PROMPT } from './prompt';
+import { buildSystemPrompt, buildUserPrompt, ChangeSource, hasChanges, SYSTEM_PROMPT } from './prompt';
 
 const CONFIG_SECTION = 'claude-commit';
 
@@ -76,7 +76,8 @@ async function createCommitMessage(claude: ClaudeCli, arg: unknown): Promise<voi
 }
 
 async function generateMessage(claude: ClaudeCli, gitPath: string, repoPath: string, source: ChangeSource, token: vscode.CancellationToken): Promise<string> {
-    const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+    // Scoped to the repository so folder-level settings in a multi-root workspace apply.
+    const config = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(repoPath));
     const claudePath = await claude.resolvePath(config.get<string>('claudePath'));
     const model = normalizeModel(config.get('model'));
 
@@ -86,11 +87,28 @@ async function generateMessage(claude: ClaudeCli, gitPath: string, repoPath: str
     }
     log.debug(`Using ${changes.source} changes: diff ${changes.diff.length} chars, ${changes.untracked.length} untracked files, ${changes.recentSubjects.length} recent subjects`);
 
-    log.info(`Using model ${model}`);
-    const output = await claude.run({ claudePath, model, systemPrompt: SYSTEM_PROMPT, prompt: buildUserPrompt(changes) }, token);
+    const systemPrompt = buildSystemPrompt(config.get('extraInstructions'));
+    const extraFrom = systemPrompt === SYSTEM_PROMPT ? '' : ` with extra instructions from ${settingSource(config, 'extraInstructions')}`;
+    log.info(`Using model ${model} (from ${settingSource(config, 'model')})${extraFrom}`);
+    const output = await claude.run({ claudePath, model, systemPrompt, prompt: buildUserPrompt(changes) }, token);
     const message = parseResponse(output);
     log.debug(`Generated message:\n${message}`);
     return message;
+}
+
+/** Which settings level supplied a value (the most specific one wins in VS Code). */
+function settingSource(config: vscode.WorkspaceConfiguration, key: string): string {
+    const inspected = config.inspect(key);
+    if (inspected?.workspaceFolderValue !== undefined) {
+        return 'workspace folder settings';
+    }
+    if (inspected?.workspaceValue !== undefined) {
+        return 'workspace settings';
+    }
+    if (inspected?.globalValue !== undefined) {
+        return 'user settings';
+    }
+    return 'default';
 }
 
 async function pickRepository(gitApi: GitAPI): Promise<Repository | undefined> {

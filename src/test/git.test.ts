@@ -94,6 +94,15 @@ suite('collectChanges (real git repository)', () => {
         assert.deepStrictEqual(changes.recentSubjects, ['feat: initial commit']);
     });
 
+    test('reports the current branch, or nothing when detached', async () => {
+        run('switch', '-q', '-c', 'feature/ABC-123-login');
+        write('app.ts', 'two\n');
+        assert.strictEqual((await collectChanges(dir)).branch, 'feature/ABC-123-login');
+
+        run('switch', '-q', '--detach');
+        assert.strictEqual((await collectChanges(dir)).branch, '');
+    });
+
     test('unstaged ignores staged changes and lists untracked files', async () => {
         write('app.ts', 'two\n');
         run('add', '.');
