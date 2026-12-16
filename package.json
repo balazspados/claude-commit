@@ -1,9 +1,9 @@
 {
   "name": "claude-commit",
-  "displayName": "Claude Commit",
+  "displayName": "Claude Commit (Padi)",
   "description": "Generate smart commit messages with Claude CLI",
-  "version": "1.0.1",
-  "publisher": "juanlb",
+  "version": "2.2.0",
+  "publisher": "balazspados",
   "author": {
     "name": "JLB"
   },
@@ -26,7 +26,7 @@
     "automation"
   ],
   "engines": {
-    "vscode": "^1.103.0"
+    "vscode": "^1.150.0"
   },
   "categories": [
     "Other",
@@ -44,6 +44,7 @@
       {
         "command": "claude-commit.createCommitMessage",
         "title": "Create Commit Message",
+        "category": "Claude Commit",
         "icon": "$(sparkle)"
       }
     ],
@@ -58,6 +59,7 @@
       "scm/resourceGroup/inline": [
         {
           "command": "claude-commit.createCommitMessage",
+          "when": "scmProvider == git",
           "group": "inline"
         }
       ]
@@ -68,12 +70,27 @@
         "claude-commit.claudePath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "Custom path to Claude CLI executable (optional - auto-detects by default)"
         },
-        "claude-commit.debugMode": {
-          "type": "boolean",
-          "default": false,
-          "description": "Enable debug mode to show CLI commands being executed"
+        "claude-commit.model": {
+          "type": "string",
+          "default": "sonnet",
+          "scope": "resource",
+          "examples": [
+            "sonnet",
+            "haiku",
+            "opus"
+          ],
+          "markdownDescription": "Model used to write commit messages, passed to `claude --model`. Use an alias (`sonnet`, `haiku`, `opus`) or a full model ID. `haiku` is fastest and cheapest.\n\nSet it in User settings for all repositories, or in a workspace's `.vscode/settings.json`; a workspace value replaces the user value. The Claude Commit log shows which model was used and where it was set."
+        },
+        "claude-commit.extraInstructions": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "editPresentation": "multilineText",
+          "maxLength": 4000,
+          "markdownDescription": "Extra instructions for writing commit messages, added after the built-in ones. Examples: `Write commit messages in German.` · `Start the subject with the Jira ticket from the branch name, e.g. ABC-123: …` · `Subject line only, no body.`\n\nThey can change style and format, but not the built-in safety rules.\n\nSet them in User settings for all repositories, or in a workspace's `.vscode/settings.json` to share conventions with a team; a workspace value replaces the user value. The Claude Commit log shows which one was used."
         }
       }
     }
@@ -88,13 +105,13 @@
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
-    "@types/node": "22.x",
-    "@types/vscode": "^1.102.0",
-    "@typescript-eslint/eslint-plugin": "^8.39.0",
-    "@typescript-eslint/parser": "^8.39.0",
-    "@vscode/test-cli": "^0.0.11",
-    "@vscode/test-electron": "^2.5.2",
-    "eslint": "^9.32.0",
-    "typescript": "^5.9.2"
+    "@types/node": "^24.19.5",
+    "@types/vscode": "^1.150.0",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
+    "@vscode/test-cli": "^0.0.16",
+    "@vscode/test-electron": "^3.1.0",
+    "eslint": "^10.17.0",
+    "typescript": "~6.0.3"
   }
 }
